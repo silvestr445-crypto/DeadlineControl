@@ -13,6 +13,9 @@ permissions:
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,36 +31,60 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK and accept licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$ANDROID_HOME"
+          mkdir -p "$SDK"
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools were not found on runner."
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
-      - name: Install SDK packages
-        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
-
-      - name: Extract project ZIP
+      - name: Find and extract project ZIP
         shell: bash
         run: |
           set -euo pipefail
           ZIP_FILE=$(find . -maxdepth 2 -type f -name 'DeadlineControl_v1_2_clean.zip' -print -quit)
           if [ -z "$ZIP_FILE" ]; then
-            echo 'ERROR: Upload DeadlineControl_v1_2_clean.zip to repository root.'
+            echo 'ERROR: Upload DeadlineControl_v1_2_clean.zip into the repository root.'
+            echo 'Files currently in repository:'
+            find . -maxdepth 2 -type f -print
             exit 1
           fi
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-          test -f extracted/app/build.gradle.kts
-          echo "PROJECT_DIR=extracted" >> "$GITHUB_ENV"
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+          test -f project/app/build.gradle.kts
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/project" >> "$GITHUB_ENV"
 
-      - name: Build APK
-        run: gradle --no-daemon --stacktrace -p "$PROJECT_DIR" assembleDebug
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace -p "$PROJECT_DIR" assembleDebug
 
       - name: Verify APK
-        run: test -s "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK" ]; then
+            echo 'ERROR: APK was not created.'
+            find "$PROJECT_DIR" -type f -name '*.apk' -print
+            exit 1
+          fi
+          ls -lh "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DeadlineControl-debug-apk
-          path: extracted/app/build/outputs/apk/debug/app-debug.apk
+          path: project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
