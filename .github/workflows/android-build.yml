@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -29,21 +29,32 @@ jobs:
           gradle-version: '8.9'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      - name: Install Android SDK packages
+      - name: Install required Android packages
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
+      - name: Extract Android project
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name 'DeadlineControl*.zip' -print -quit)
+          test -n "$ZIP_FILE"
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+          test -f project/DeadlineControl/app/build.gradle.kts
+
       - name: Build debug APK
+        working-directory: project/DeadlineControl
         run: gradle --no-daemon --stacktrace assembleDebug
 
-      - name: Verify APK exists
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify APK
+        run: test -s project/DeadlineControl/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: DeadlineControl-v1.2-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: project/DeadlineControl/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
