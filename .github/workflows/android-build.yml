@@ -3,8 +3,8 @@ name: Android APK build
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
-    tags: [ "v*" ]
+    branches: [main, master]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -21,40 +21,77 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
+        uses: android-actions/setup-android@v3
 
-      - name: Install required Android packages
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-
-      - name: Extract Android project
+      - name: Install Android SDK packages
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -name 'DeadlineControl*.zip' -print -quit)
-          test -n "$ZIP_FILE"
-          mkdir -p project
-          unzip -q "$ZIP_FILE" -d project
-          test -f project/DeadlineControl/app/build.gradle.kts
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Find and extract Android project
+        shell: bash
+        run: |
+          set -e
+
+          echo "Searching for ZIP archive..."
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP archive not found in repository root"
+            echo "Repository files:"
+            ls -la
+            exit 1
+          fi
+
+          echo "Found archive: $ZIP_FILE"
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          echo "Extracted files:"
+          find extracted -maxdepth 4 -type f | head -100
+
+          PROJECT_DIR=$(find extracted -type f \
+            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            -print -quit | xargs -r dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Gradle settings file not found in ZIP"
+            exit 1
+          fi
+
+          echo "Android project found at: $PROJECT_DIR"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Build debug APK
-        working-directory: project/DeadlineControl
-        run: gradle --no-daemon --stacktrace assembleDebug
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon assembleDebug
 
       - name: Verify APK
-        run: test -s project/DeadlineControl/app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK file was not created"
+            find "$PROJECT_DIR" -type f -name "*.apk"
+            exit 1
+          fi
+
+          echo "APK successfully created:"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeadlineControl-v1.2-debug-apk
-          path: project/DeadlineControl/app/build/outputs/apk/debug/app-debug.apk
+          name: DeadlineControl-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
